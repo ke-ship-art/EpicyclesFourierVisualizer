@@ -23,7 +23,7 @@ bool parseDouble(const std::string& text, double& value) {
     while (parsed < text.size() && std::isspace(static_cast<unsigned char>(text[parsed]))) {
         ++parsed;
     }
-    return parsed == text.size();
+    return parsed == text.size() && std::isfinite(value) && std::abs(value) <= 1e12;
 }
 
 std::vector<std::string> splitCsvLine(const std::string& line) {
@@ -53,6 +53,11 @@ std::vector<Sample> normalizeSamples(const std::vector<Sample>& samples) {
         return {};
     }
 
+    if (samples.size() > 4096) throw std::runtime_error("At most 4096 samples are supported.");
+    for (const auto& sample : samples) {
+        if (!std::isfinite(sample.real()) || !std::isfinite(sample.imag()) || std::abs(sample.real()) > 1e12 || std::abs(sample.imag()) > 1e12)
+            throw std::runtime_error("Samples must be finite and within +/-1e12.");
+    }
     double minX = samples.front().real();
     double maxX = samples.front().real();
     double minY = samples.front().imag();
@@ -65,8 +70,8 @@ std::vector<Sample> normalizeSamples(const std::vector<Sample>& samples) {
         maxY = std::max(maxY, sample.imag());
     }
 
-    const double centerX = (minX + maxX) * 0.5;
-    const double centerY = (minY + maxY) * 0.5;
+    const double centerX = minX * 0.5 + maxX * 0.5;
+    const double centerY = minY * 0.5 + maxY * 0.5;
     const double spanX = maxX - minX;
     const double spanY = maxY - minY;
     const double scale = std::max(spanX, spanY) * 0.5;
@@ -123,29 +128,30 @@ SampleSet loadCsvSamples(const std::filesystem::path& path) {
         throw std::runtime_error("Could not open CSV file: " + path.string());
     }
 
+    if (std::filesystem::file_size(path) > 2 * 1024 * 1024) throw std::runtime_error("CSV exceeds 2 MiB.");
     std::vector<double> oneColumn;
     std::vector<Sample> twoColumn;
     std::string line;
+    std::size_t lineNumber = 0, columns = 0, count = 0;
     while (std::getline(file, line)) {
-        if (line.empty()) {
-            continue;
+        ++lineNumber;
+        if(lineNumber == 1 && line.rfind("\xEF\xBB\xBF",0) == 0) line.erase(0,3);
+        const auto last = line.find_last_not_of(" \t\r");
+        if(last != std::string::npos && line[last] == ',') throw std::runtime_error("Empty CSV column at line " + std::to_string(lineNumber));
+        if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
+        auto cells = splitCsvLine(line);
+        for (auto& cell : cells) {
+            const auto first = cell.find_first_not_of(" \t\r");
+            cell = first == std::string::npos ? "" : cell.substr(first, cell.find_last_not_of(" \t\r") - first + 1);
         }
-
-        const auto cells = splitCsvLine(line);
-        if (cells.empty()) {
-            continue;
-        }
-
-        double first = 0.0;
-        double second = 0.0;
-        if (cells.size() >= 2 && parseDouble(cells[0], first) && parseDouble(cells[1], second)) {
-            twoColumn.emplace_back(first, second);
-            continue;
-        }
-
-        if (parseDouble(cells[0], first)) {
-            oneColumn.push_back(first);
-        }
+        if (count == 0 && columns == 0 && (cells == std::vector<std::string>{"x", "y"} || cells == std::vector<std::string>{"value"} || cells == std::vector<std::string>{"y"})) { columns = cells.size(); continue; }
+        double first = 0, second = 0;
+        if ((cells.size() != 1 && cells.size() != 2) || (columns && cells.size() != columns) ||
+            !parseDouble(cells[0], first) || (cells.size() == 2 && !parseDouble(cells[1], second)))
+            throw std::runtime_error("Invalid or mixed-column CSV at line " + std::to_string(lineNumber));
+        columns = cells.size();
+        if (++count > 4096) throw std::runtime_error("CSV exceeds 4096 samples at line " + std::to_string(lineNumber));
+        if (columns == 2) twoColumn.emplace_back(first, second); else oneColumn.push_back(first);
     }
 
     if (!twoColumn.empty()) {

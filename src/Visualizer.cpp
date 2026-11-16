@@ -57,6 +57,7 @@ sf::Color hsv(float hue, float saturation, float value, float alpha = 255.0f) {
 
 bool loadSystemFont(sf::Font& font) {
     const std::vector<std::string> candidates = {
+        "assets/font.ttf",
         "C:/Windows/Fonts/segoeui.ttf",
         "C:/Windows/Fonts/arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -64,7 +65,7 @@ bool loadSystemFont(sf::Font& font) {
     };
 
     for (const auto& candidate : candidates) {
-        if (font.loadFromFile(candidate)) {
+        if (std::filesystem::exists(candidate) && font.loadFromFile(candidate)) {
             return true;
         }
     }
@@ -73,9 +74,11 @@ bool loadSystemFont(sf::Font& font) {
 
 } // namespace
 
-void Visualizer::run() {
+void Visualizer::run(const std::string& inputPath, const std::string& screenshotPath) {
+    if (!inputPath.empty()) inputPath_ = inputPath;
     loadBuiltIns();
-    loadSystemFont(font_);
+    if (!inputPath.empty()) loadCsvInput();
+    if (!loadSystemFont(font_)) throw std::runtime_error("No UI font found. Place a font at assets/font.ttf.");
 
     sf::RenderWindow window(sf::VideoMode(windowWidth, windowHeight), "Epicycles Fourier Visualizer");
     window.setFramerateLimit(60);
@@ -93,6 +96,7 @@ void Visualizer::run() {
         window.clear(sf::Color(14, 17, 23));
         render(window);
         window.display();
+        if (!screenshotPath.empty()) { sf::RenderTexture capture; if(!capture.create(window.getSize().x,window.getSize().y)) throw std::runtime_error("Could not create screenshot target."); capture.clear(sf::Color(14,17,23)); render(capture); capture.display(); if(!capture.getTexture().copyToImage().saveToFile(screenshotPath)) throw std::runtime_error("Could not save screenshot."); return; }
     }
 }
 
@@ -113,7 +117,7 @@ void Visualizer::setActiveSamples(std::size_t index) {
 
 void Visualizer::loadCsvInput() {
     try {
-        const auto loaded = loadCsvSamples(std::filesystem::path("data") / "input.csv");
+        const auto loaded = loadCsvSamples(std::filesystem::path(inputPath_));
         if (sampleSets_.empty()) {
             sampleSets_.push_back(loaded);
         } else if (sampleSets_.back().name == loaded.name) {
@@ -122,7 +126,7 @@ void Visualizer::loadCsvInput() {
             sampleSets_.push_back(loaded);
         }
         setActiveSamples(sampleSets_.size() - 1);
-        status_ = "Loaded data/input.csv";
+        status_ = "Loaded " + std::filesystem::path(inputPath_).filename().string();
     } catch (const std::exception& error) {
         status_ = error.what();
     }
@@ -145,6 +149,14 @@ void Visualizer::handleEvent(const sf::Event& event, sf::RenderWindow& window) {
     if (event.type == sf::Event::Closed) {
         window.close();
         return;
+    }
+    if (event.type == sf::Event::Resized) {
+        window.setView(sf::View(sf::FloatRect(0, 0, std::max(800u,event.size.width), std::max(780u,event.size.height))));
+        return;
+    }
+    if (event.type == sf::Event::MouseWheelScrolled) {
+        vectorCount_ = event.mouseWheelScroll.delta > 0 ? std::min(vectorCount_+1,components_.size()) : std::max<std::size_t>(1,vectorCount_-1);
+        resetTrace(); return;
     }
     if (event.type != sf::Event::KeyPressed) {
         return;
@@ -215,9 +227,10 @@ void Visualizer::update(double dt) {
     }
 }
 
-void Visualizer::render(sf::RenderWindow& window) {
-    const sf::FloatRect canvas(0.0f, 0.0f, windowWidth - panelWidth, windowHeight);
-    const sf::FloatRect panel(windowWidth - panelWidth, 0.0f, panelWidth, windowHeight);
+void Visualizer::render(sf::RenderTarget& window) {
+    const auto size = window.getView().getSize();
+    const sf::FloatRect canvas(0.0f, 0.0f, size.x - panelWidth, size.y);
+    const sf::FloatRect panel(size.x - panelWidth, 0.0f, panelWidth, size.y);
 
     sf::RectangleShape canvasBack({canvas.width, canvas.height});
     canvasBack.setPosition(canvas.left, canvas.top);
@@ -229,6 +242,11 @@ void Visualizer::render(sf::RenderWindow& window) {
     panelBack.setFillColor(sf::Color(22, 27, 36));
     window.draw(panelBack);
 
+    if (!sampleSets_.empty()) {
+        sf::VertexArray outline(sf::LineStrip);
+        for (const auto& sample : sampleSets_[activeSet_].samples) outline.append(sf::Vertex(toScreen(sample, canvas),sf::Color(150,165,190,75)));
+        window.draw(outline);
+    }
     renderTrace(window, canvas);
     renderEpicycles(window, canvas);
     renderPanel(window, panel);
@@ -329,7 +347,7 @@ void Visualizer::renderPanel(sf::RenderTarget& target, const sf::FloatRect& pane
     const float barAreaWidth = panel.width - 40.0f;
     const float barAreaHeight = 150.0f;
     const std::size_t bars = std::min<std::size_t>(components_.size(), 48);
-    const double maxAmplitude = components_.empty() ? 1.0 : components_.front().amplitude;
+    const double maxAmplitude = components_.empty() ? 1.0 : std::max(1e-12, components_.front().amplitude);
     for (std::size_t i = 0; i < bars; ++i) {
         const float width = barAreaWidth / static_cast<float>(bars);
         const float normalized = static_cast<float>(components_[i].amplitude / maxAmplitude);
@@ -346,7 +364,7 @@ void Visualizer::renderPanel(sf::RenderTarget& target, const sf::FloatRect& pane
     y += 20.0f;
     drawText(target, "Left/Right sample", x, y, 13, sf::Color(178, 188, 204));
     y += 20.0f;
-    drawText(target, "Up/Down vector count", x, y, 13, sf::Color(178, 188, 204));
+    drawText(target, "Up/Down or wheel: vectors", x, y, 13, sf::Color(178, 188, 204));
     y += 20.0f;
     drawText(target, "[ ] speed", x, y, 13, sf::Color(178, 188, 204));
     y += 20.0f;

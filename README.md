@@ -120,3 +120,15 @@ cmake --build build --config Release
 .\build\Release\fourier_tests.exe
 .\build\Release\epicycles.exe
 ```
+
+
+## 本轮修复
+
+详见 [FIXES.md](FIXES.md)，包含数据保护、运行边界及验证说明。
+
+
+### 导入与导出
+
+CSV 限制为 2 MiB、4096 个采样点，支持一列 value 或两列 x,y；可有对应表头。坏行、混合列数、NaN/Inf 和超过 ±1e12 的数值会显示行号并拒绝。二次幂点数使用 FFT，其他有界点数使用 DFT。
+
+可以把 CSV 拖到 epicycles.exe 上启动，或运行 `epicycles.exe path/to/input.csv`。按 L 重新读取同一文件，滚轮细调旋转向量数量。运行 `epicycles.exe --screenshot output.png` 导出当前可视化截图。执行 `ctest --test-dir build -C Release --output-on-failure` 运行核心回归；正式图形发布使用 `-DEPICYCLES_REQUIRE_GUI=ON`，缺 SFML 时直接报错。需要 SFML 2.x；3.x API 不兼容。

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,23 @@ int main() {
     test_one_column_csv_loads_as_waveform_path();
     test_two_column_csv_loads_as_path();
 
+    const auto invalid = std::filesystem::temp_directory_path() / "epicycles_invalid.csv";
+    for (const auto& content : {"x,y\nNaN,1\n", "value\nInf\n", "value\n1\n2,3\n", "x,y\n1,bad\n"}) {
+        { std::ofstream file(invalid); file << content; }
+        bool rejected = false; try { loadCsvSamples(invalid); } catch (const std::exception&) { rejected = true; }
+        require(rejected, "bad CSV must be rejected instead of silently changed");
+    }
+    const auto zero = computeDft(normalizeSamples({{2,2},{2,2},{2,2},{2,2}}));
+    for (const auto& c : zero) require(std::isfinite(c.amplitude) && c.amplitude == 0, "constant path should have finite zero amplitude");
+    for (const auto n : {1, 7, 16, 31, 64}) {
+        std::vector<Sample> input;
+        for (int i=0;i<n;++i) input.emplace_back(std::sin(i*.31),std::cos(i*.27));
+        const auto coefficients=computeDft(input);
+        for (int i=0;i<n;++i) require(std::abs(reconstructPoint(coefficients,double(i)/n,n)-input[i])<1e-8,"FFT and general DFT must reconstruct every input point");
+    }
+    bool limited=false;try{computeDft(std::vector<Sample>(4097));}catch(const std::exception&){limited=true;}
+    require(limited,"oversized transforms must be bounded");
+    std::filesystem::remove(invalid);
     std::cout << "All Fourier tests passed.\n";
     return 0;
 }

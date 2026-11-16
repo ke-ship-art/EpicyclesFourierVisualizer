@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace {
 
@@ -23,7 +24,33 @@ std::vector<FourierComponent> computeDft(const std::vector<Sample>& samples) {
         return components;
     }
 
+    if (n > 4096) throw std::runtime_error("At most 4096 samples are supported.");
+    for (const auto& v : samples) if (!std::isfinite(v.real()) || !std::isfinite(v.imag()) || std::abs(v.real()) > 1e12 || std::abs(v.imag()) > 1e12) throw std::runtime_error("Invalid Fourier sample.");
     components.reserve(n);
+    if ((n & (n - 1)) == 0) {
+        auto values = samples;
+        for (std::size_t i = 1, j = 0; i < n; ++i) {
+            std::size_t bit = n >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) std::swap(values[i], values[j]);
+        }
+        for (std::size_t length = 2; length <= n; length <<= 1) {
+            const Sample root(std::cos(-2*pi/length), std::sin(-2*pi/length));
+            for (std::size_t offset = 0; offset < n; offset += length) {
+                Sample w(1, 0);
+                for (std::size_t j = 0; j < length/2; ++j) {
+                    const auto u = values[offset+j], v = values[offset+j+length/2]*w;
+                    values[offset+j] = u+v; values[offset+j+length/2] = u-v; w *= root;
+                }
+            }
+        }
+        for (std::size_t k = 0; k < n; ++k) {
+            const auto coefficient = values[k] / static_cast<double>(n);
+            components.push_back({signedFrequency(k,n),std::abs(coefficient),std::arg(coefficient),coefficient});
+        }
+        return components;
+    }
     for (std::size_t k = 0; k < n; ++k) {
         Sample sum = {0.0, 0.0};
         for (std::size_t sampleIndex = 0; sampleIndex < n; ++sampleIndex) {

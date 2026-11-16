@@ -11,7 +11,7 @@
 
 class Visualizer {
 public:
-    void run();
+    void run(const std::string& inputPath = "", const std::string& screenshotPath = "");
 
 private:
     void loadBuiltIns();
@@ -21,7 +21,7 @@ private:
     void resetTrace();
     void handleEvent(const sf::Event& event, sf::RenderWindow& window);
     void update(double dt);
-    void render(sf::RenderWindow& window);
+    void render(sf::RenderTarget& window);
     void renderEpicycles(sf::RenderTarget& target, const sf::FloatRect& canvas);
     void renderTrace(sf::RenderTarget& target, const sf::FloatRect& canvas);
     void renderPanel(sf::RenderTarget& target, const sf::FloatRect& panel);
@@ -41,6 +41,7 @@ private:
     bool showCircles_ = true;
     bool showVectors_ = true;
     bool showTrace_ = true;
+    std::string inputPath_ = "data/input.csv";
     std::string status_ = "Ready";
     sf::Font font_;
 };
